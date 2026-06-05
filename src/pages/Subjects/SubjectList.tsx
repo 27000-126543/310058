@@ -135,7 +135,7 @@ const SubjectList: React.FC = () => {
     
     setLoading(true);
     try {
-      const recommendations = getRecommendedSubjects(recommendProjectId);
+      const recommendations = await getRecommendedSubjects(recommendProjectId);
       setRecommendedSubjects(recommendations);
       setShowRecommendations(true);
       message.success(`找到 ${recommendations.length} 名匹配度≥60%的候选受试者`);

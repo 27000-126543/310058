@@ -201,9 +201,9 @@ const DrugManagement: React.FC = () => {
     setDispenseModalOpen(true);
   };
 
-  const handleDispenseQuantityChange = (value: number | null) => {
+  const handleDispenseQuantityChange = async (value: number | null) => {
     if (selectedBatch && value && value > 0) {
-      const result = checkStockAndExpiry(selectedBatch.id, value);
+      const result = await checkStockAndExpiry(selectedBatch.id, value);
       setDispenseCheckResult(result);
     } else {
       setDispenseCheckResult(null);
@@ -215,7 +215,7 @@ const DrugManagement: React.FC = () => {
       const values = await dispenseForm.validateFields();
       if (!selectedBatch || !currentUser) return;
 
-      const result = dispenseDrug(
+      const result = await dispenseDrug(
         'visit-default',
         values.subjectId,
         selectedBatch.id,
@@ -229,6 +229,8 @@ const DrugManagement: React.FC = () => {
         dispenseForm.resetFields();
         setSelectedBatch(null);
         setDispenseCheckResult(null);
+        await fetchDrugBatches();
+        await fetchDrugDispenses();
       } else {
         message.error(result.message);
       }

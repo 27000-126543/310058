@@ -280,22 +280,23 @@ const AdverseEventManagement: React.FC = () => {
   const handleSubmitReport = async (values: ReportAEForm) => {
     try {
       if (isUpdating && selectedAE) {
-        updateAE(selectedAE.id, {
+        await updateAE(selectedAE.id, {
           ...values,
           startDate: formatDate(values.startDate),
         });
         if (values.isSerious && !selectedAE.isDataLocked) {
-          lockRelatedData(selectedAE.id);
+          await lockRelatedData(selectedAE.id);
         }
         message.success('不良事件更新成功');
       } else {
-        const newAE = reportAE(
+        const newAE = await reportAE(
           values.subjectId,
           values.projectId,
           values.name,
           values.description,
           values.severity,
           formatDate(values.startDate),
+          undefined,
           values.isSerious,
           values.isRelated,
           values.actionTaken,
@@ -310,7 +311,7 @@ const AdverseEventManagement: React.FC = () => {
         console.log('New AE created:', newAE);
       }
       setReportModalVisible(false);
-      fetchAdverseEvents();
+      await fetchAdverseEvents();
     } catch {
       message.error('操作失败，请重试');
     }

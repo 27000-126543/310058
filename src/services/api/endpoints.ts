@@ -1,0 +1,127 @@
+export const API_ENDPOINTS = {
+  auth: {
+    login: '/auth/login',
+    logout: '/auth/logout',
+    currentUser: '/auth/me',
+    changePassword: '/auth/change-password',
+    refreshToken: '/auth/refresh',
+  },
+  projects: {
+    list: '/projects',
+    detail: (id: string) => `/projects/${id}`,
+    create: '/projects',
+    update: (id: string) => `/projects/${id}`,
+    delete: (id: string) => `/projects/${id}`,
+    recruitmentPlan: (projectId: string) => `/projects/${projectId}/recruitment-plan`,
+    stats: (projectId: string) => `/projects/${projectId}/stats`,
+  },
+  subjects: {
+    list: '/subjects',
+    detail: (id: string) => `/subjects/${id}`,
+    recommended: (projectId: string) => `/projects/${projectId}/subjects/recommended`,
+    enroll: '/subjects/enroll',
+    update: (id: string) => `/subjects/${id}`,
+    updateStatus: (id: string) => `/subjects/${id}/status`,
+    visits: (subjectId: string) => `/subjects/${subjectId}/visits`,
+    crfData: (subjectId: string) => `/subjects/${subjectId}/crf-data`,
+    adverseEvents: (subjectId: string) => `/subjects/${subjectId}/adverse-events`,
+    pushConsentTemplate: (subjectId: string) => `/subjects/${subjectId}/consent/template`,
+    signConsent: (subjectId: string) => `/subjects/${subjectId}/consent/sign`,
+  },
+  drugs: {
+    batches: '/drug-batches',
+    batchDetail: (id: string) => `/drug-batches/${id}`,
+    createBatch: '/drug-batches',
+    updateBatch: (id: string) => `/drug-batches/${id}`,
+    dispense: '/drug-dispenses',
+    checkStock: (drugBatchId: string) => `/drug-batches/${drugBatchId}/stock-check`,
+    dispenses: '/drug-dispenses',
+    restockRequests: '/restock-requests',
+    createRestockRequest: '/restock-requests',
+    approveRestockRequest: (id: string) => `/restock-requests/${id}/approve`,
+    rejectRestockRequest: (id: string) => `/restock-requests/${id}/reject`,
+  },
+  crf: {
+    list: '/crf-data',
+    detail: (id: string) => `/crf-data/${id}`,
+    create: '/crf-data',
+    update: (id: string) => `/crf-data/${id}`,
+    delete: (id: string) => `/crf-data/${id}`,
+    submit: (id: string) => `/crf-data/${id}/submit`,
+    verify: (id: string) => `/crf-data/${id}/verify`,
+    lock: (id: string) => `/crf-data/${id}/lock`,
+    unlock: (id: string) => `/crf-data/${id}/unlock`,
+    queries: '/queries',
+    queryDetail: (id: string) => `/queries/${id}`,
+    createQuery: '/queries',
+    respondQuery: (id: string) => `/queries/${id}/respond`,
+    resolveQuery: (id: string) => `/queries/${id}/resolve`,
+    closeQuery: (id: string) => `/queries/${id}/close`,
+    pendingQueriesCount: '/queries/pending/count',
+  },
+  adverseEvents: {
+    list: '/adverse-events',
+    detail: (id: string) => `/adverse-events/${id}`,
+    create: '/adverse-events',
+    update: (id: string) => `/adverse-events/${id}`,
+    delete: (id: string) => `/adverse-events/${id}`,
+    updateStatus: (id: string) => `/adverse-events/${id}/status`,
+    lockRelatedData: (id: string) => `/adverse-events/${id}/lock-data`,
+    unlockRelatedData: (id: string) => `/adverse-events/${id}/unlock-data`,
+    ethicsReviews: '/ethics-reviews',
+    submitEthicsReview: '/ethics-reviews',
+    requestUnlock: (id: string) => `/adverse-events/${id}/request-unlock`,
+    seriousAECount: '/adverse-events/serious/count',
+  },
+  dashboard: {
+    stats: '/dashboard/stats',
+    enrollmentProgress: '/dashboard/enrollment-progress',
+    aeHeatmap: '/dashboard/ae-heatmap',
+    budgetTrend: '/dashboard/budget-trend',
+    dataCompletionRate: '/dashboard/data-completion-rate',
+    aeBySeverity: '/dashboard/ae-by-severity',
+    enrollmentTrend: '/dashboard/enrollment-trend',
+    refreshStats: '/dashboard/refresh',
+  },
+  reports: {
+    projectProgress: '/reports/project-progress',
+    budget: '/reports/budget',
+    dataQuality: '/reports/data-quality',
+    adverseEvents: '/reports/adverse-events',
+    list: '/reports',
+    generate: '/reports/generate',
+    download: (id: string) => `/reports/${id}/download`,
+    delete: (id: string) => `/reports/${id}`,
+  },
+  users: {
+    list: '/users',
+    detail: (id: string) => `/users/${id}`,
+    create: '/users',
+    update: (id: string) => `/users/${id}`,
+    delete: (id: string) => `/users/${id}`,
+    updateStatus: (id: string) => `/users/${id}/status`,
+    resetPassword: (id: string) => `/users/${id}/reset-password`,
+    changePassword: '/users/change-password',
+    assignProject: (id: string) => `/users/${id}/projects`,
+    removeProject: (userId: string, projectId: string) => `/users/${userId}/projects/${projectId}`,
+  },
+  system: {
+    logs: '/system/logs',
+    exportLogs: '/system/logs/export',
+    settings: '/system/settings',
+    updateSettings: '/system/settings',
+    health: '/system/health',
+  },
+} as const;
+
+export type ApiEndpoints = typeof API_ENDPOINTS;
+export type AuthEndpoints = typeof API_ENDPOINTS.auth;
+export type ProjectEndpoints = typeof API_ENDPOINTS.projects;
+export type SubjectEndpoints = typeof API_ENDPOINTS.subjects;
+export type DrugEndpoints = typeof API_ENDPOINTS.drugs;
+export type CRFEndpoints = typeof API_ENDPOINTS.crf;
+export type AdverseEventEndpoints = typeof API_ENDPOINTS.adverseEvents;
+export type DashboardEndpoints = typeof API_ENDPOINTS.dashboard;
+export type ReportEndpoints = typeof API_ENDPOINTS.reports;
+export type UserEndpoints = typeof API_ENDPOINTS.users;
+export type SystemEndpoints = typeof API_ENDPOINTS.system;

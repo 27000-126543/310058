@@ -6,13 +6,7 @@ import type {
   BudgetTrend,
   DataCompletionRate,
 } from '../types';
-import {
-  mockDashboardStats,
-  mockEnrollmentProgress,
-  mockAEHeatmapData,
-  mockBudgetTrend,
-  mockDataCompletionRates,
-} from '../mock/data';
+import { dashboardService } from '../services/dashboard.service';
 
 interface DashboardState {
   stats: DashboardStats;
@@ -23,47 +17,120 @@ interface DashboardState {
   lastUpdated: string;
   autoRefresh: boolean;
   refreshInterval: number;
-  refresh: () => void;
+  loading: boolean;
+  error: string | null;
+  refresh: () => Promise<void>;
+  fetchEnrollmentProgress: (signal?: AbortSignal) => Promise<void>;
+  fetchCompletionRate: (signal?: AbortSignal) => Promise<void>;
+  fetchAEHeatmapData: (signal?: AbortSignal) => Promise<void>;
+  fetchBudgetTrend: (signal?: AbortSignal) => Promise<void>;
   toggleAutoRefresh: () => void;
   setRefreshInterval: (interval: number) => void;
+  connectWebSocket: (token: string) => void;
+  disconnectWebSocket: () => void;
+  clearError: () => void;
 }
 
-const randomFluctuation = (value: number, range: number = 2) => {
-  const change = (Math.random() - 0.5) * range;
-  return Math.max(0, Math.round((value + change) * 10) / 10);
+const initialStats: DashboardStats = {
+  totalProjects: 0,
+  activeProjects: 0,
+  totalSubjects: 0,
+  enrolledSubjects: 0,
+  pendingQueries: 0,
+  seriousAEs: 0,
+  enrollmentRate: 0,
+  dataCompletionRate: 0,
 };
 
 export const useDashboardStore = create<DashboardState>((set, get) => ({
-  stats: mockDashboardStats,
-  enrollmentProgress: mockEnrollmentProgress,
-  aeHeatmapData: mockAEHeatmapData,
-  budgetTrend: mockBudgetTrend,
-  dataCompletionRates: mockDataCompletionRates,
+  stats: initialStats,
+  enrollmentProgress: [],
+  aeHeatmapData: [],
+  budgetTrend: [],
+  dataCompletionRates: [],
   lastUpdated: new Date().toISOString(),
   autoRefresh: true,
   refreshInterval: 10000,
+  loading: false,
+  error: null,
 
-  refresh: () => {
-    set((state) => ({
-      stats: {
-        ...state.stats,
-        enrollmentRate: randomFluctuation(state.stats.enrollmentRate, 0.5),
-        dataCompletionRate: randomFluctuation(state.stats.dataCompletionRate, 0.5),
-        pendingQueries: Math.max(0, state.stats.pendingQueries + Math.floor(Math.random() * 3) - 1),
-      },
-      enrollmentProgress: state.enrollmentProgress.map((ep) => ({
-        ...ep,
-        enrolled: Math.min(ep.target, ep.enrolled + (Math.random() > 0.7 ? 1 : 0)),
-        percentage: Math.min(100, randomFluctuation(ep.percentage, 1)),
-      })),
-      aeHeatmapData: state.aeHeatmapData.map((hd) => ({
-        ...hd,
-        mild: hd.mild + (Math.random() > 0.9 ? 1 : 0),
-        moderate: hd.moderate + (Math.random() > 0.95 ? 1 : 0),
-        total: hd.total + (Math.random() > 0.9 ? 1 : 0),
-      })),
-      lastUpdated: new Date().toISOString(),
-    }));
+  refresh: async () => {
+    set({ loading: true, error: null });
+    try {
+      const response = await dashboardService.refreshAllStats();
+      if (response.success) {
+        set((state) => ({
+          stats: response.data,
+          lastUpdated: new Date().toISOString(),
+          loading: false,
+        }));
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '刷新统计数据失败',
+        loading: false,
+      });
+    }
+  },
+
+  fetchEnrollmentProgress: async (signal?: AbortSignal) => {
+    set({ loading: true, error: null });
+    try {
+      const response = await dashboardService.getEnrollmentProgress(signal);
+      if (response.success) {
+        set({ enrollmentProgress: response.data, loading: false });
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '获取入组进度失败',
+        loading: false,
+      });
+    }
+  },
+
+  fetchCompletionRate: async (signal?: AbortSignal) => {
+    set({ loading: true, error: null });
+    try {
+      const response = await dashboardService.getCompletionRate(signal);
+      if (response.success) {
+        set({ dataCompletionRates: response.data, loading: false });
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '获取完成率失败',
+        loading: false,
+      });
+    }
+  },
+
+  fetchAEHeatmapData: async (signal?: AbortSignal) => {
+    set({ loading: true, error: null });
+    try {
+      const response = await dashboardService.getAEHeatmapData(signal);
+      if (response.success) {
+        set({ aeHeatmapData: response.data, loading: false });
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '获取不良事件热力图数据失败',
+        loading: false,
+      });
+    }
+  },
+
+  fetchBudgetTrend: async (signal?: AbortSignal) => {
+    set({ loading: true, error: null });
+    try {
+      const response = await dashboardService.getBudgetTrend(signal);
+      if (response.success) {
+        set({ budgetTrend: response.data, loading: false });
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '获取预算趋势失败',
+        loading: false,
+      });
+    }
   },
 
   toggleAutoRefresh: () => {
@@ -72,5 +139,24 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
 
   setRefreshInterval: (interval) => {
     set({ refreshInterval: interval });
+  },
+
+  connectWebSocket: (token: string) => {
+    const socket = dashboardService.connectWebSocket(token);
+    
+    socket.on('dashboard:update', (data: Partial<DashboardStats>) => {
+      set((state) => ({
+        stats: { ...state.stats, ...data },
+        lastUpdated: new Date().toISOString(),
+      }));
+    });
+  },
+
+  disconnectWebSocket: () => {
+    dashboardService.disconnectWebSocket();
+  },
+
+  clearError: () => {
+    set({ error: null });
   },
 }));

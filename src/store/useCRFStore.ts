@@ -1,13 +1,16 @@
 import { create } from 'zustand';
 import type { CRFData, DataQuery } from '../types';
-import { mockCRFData } from '../mock/data';
-import { calculateBaselineDiff } from '../services/calculationService';
+import { crfService } from '../services/crf.service';
 
 interface CRFState {
   crfDataList: CRFData[];
   selectedCRF: CRFData | null;
+  queries: DataQuery[];
+  pendingQueriesCount: number;
   loading: boolean;
-  fetchCRFData: () => void;
+  error: string | null;
+  fetchCRFData: (signal?: AbortSignal) => Promise<void>;
+  fetchCRFDataById: (id: string, signal?: AbortSignal) => Promise<CRFData | undefined>;
   getCRFById: (id: string) => CRFData | undefined;
   getCRFByVisitId: (visitId: string) => CRFData | undefined;
   getCRFBySubjectId: (subjectId: string) => CRFData[];
@@ -20,32 +23,68 @@ interface CRFState {
     formData: Record<string, any>,
     baselineData: Record<string, any>,
     submittedBy: string
-  ) => CRFData;
-  updateCRFData: (id: string, formData: Record<string, any>, baselineData: Record<string, any>) => void;
-  addQuery: (
+  ) => Promise<CRFData | null>;
+  updateCRFData: (id: string, formData: Record<string, any>, baselineData: Record<string, any>) => Promise<void>;
+  submitCRFData: (id: string) => Promise<boolean>;
+  verifyCRFData: (id: string) => Promise<boolean>;
+  lockCRFData: (id: string, reason?: string) => Promise<boolean>;
+  unlockCRFData: (id: string) => Promise<boolean>;
+  fetchQueries: (signal?: AbortSignal) => Promise<void>;
+  createQuery: (
     crfDataId: string,
     fieldName: string,
     question: string
-  ) => DataQuery;
+  ) => Promise<DataQuery | null>;
   respondToQuery: (
     crfDataId: string,
     queryId: string,
     response: string
-  ) => void;
-  resolveQuery: (crfDataId: string, queryId: string) => void;
-  lockCRFData: (id: string) => void;
-  unlockCRFData: (id: string) => void;
+  ) => Promise<boolean>;
+  resolveQuery: (crfDataId: string, queryId: string) => Promise<boolean>;
+  closeQuery: (queryId: string) => Promise<boolean>;
   getPendingQueriesCount: () => number;
   getOverdueQueries: () => DataQuery[];
+  clearError: () => void;
 }
 
 export const useCRFStore = create<CRFState>((set, get) => ({
   crfDataList: [],
   selectedCRF: null,
+  queries: [],
+  pendingQueriesCount: 0,
   loading: false,
+  error: null,
 
-  fetchCRFData: () => {
-    set({ crfDataList: mockCRFData, loading: false });
+  fetchCRFData: async (signal?: AbortSignal) => {
+    set({ loading: true, error: null });
+    try {
+      const response = await crfService.getCRFData(signal);
+      if (response.success) {
+        set({ crfDataList: response.data, loading: false });
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '获取CRF数据失败',
+        loading: false,
+      });
+    }
+  },
+
+  fetchCRFDataById: async (id: string, signal?: AbortSignal) => {
+    set({ loading: true, error: null });
+    try {
+      const response = await crfService.getCRFDataById(id, signal);
+      if (response.success) {
+        set({ selectedCRF: response.data, loading: false });
+        return response.data;
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '获取CRF数据详情失败',
+        loading: false,
+      });
+    }
+    return undefined;
   },
 
   getCRFById: (id) => {
@@ -64,152 +103,238 @@ export const useCRFStore = create<CRFState>((set, get) => ({
     set({ selectedCRF: crf });
   },
 
-  createCRFData: (visitId, subjectId, formId, formName, formData, baselineData, submittedBy) => {
-    const baselineDiff = calculateBaselineDiff(formData, baselineData);
-    
-    const queries: DataQuery[] = [];
-    Object.entries(baselineDiff).forEach(([field, diff]) => {
-      if (diff.isAbnormal) {
-        queries.push({
-          id: `q${Date.now()}-${field}`,
-          crfDataId: '',
-          fieldName: field,
-          question: `${field}较基线${diff.percentChange > 0 ? '升高' : '降低'}${Math.abs(diff.percentChange).toFixed(2)}%，请确认数值并解释原因`,
-          status: 'open',
-          createdAt: new Date().toISOString(),
-          deadline: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
-        });
+  createCRFData: async (visitId, subjectId, formId, formName, formData, baselineData, submittedBy) => {
+    set({ loading: true, error: null });
+    try {
+      const response = await crfService.createCRFData({
+        visitId,
+        subjectId,
+        formId,
+        formName,
+        formData,
+        baselineData,
+        submittedBy,
+      });
+      if (response.success) {
+        set((state) => ({
+          crfDataList: [...state.crfDataList, response.data],
+          loading: false,
+        }));
+        return response.data;
       }
-    });
-
-    const newCRFData: CRFData = {
-      id: `crf${Date.now()}`,
-      visitId,
-      subjectId,
-      formId,
-      formName,
-      formData,
-      baselineDiff,
-      queries: queries.map(q => ({ ...q, crfDataId: `crf${Date.now()}` })),
-      submittedAt: new Date().toISOString(),
-      submittedBy,
-      isLocked: false,
-    };
-
-    set((state) => ({
-      crfDataList: [...state.crfDataList, newCRFData],
-    }));
-
-    return newCRFData;
+    } catch (error: any) {
+      set({
+        error: error.message || '创建CRF数据失败',
+        loading: false,
+      });
+    }
+    return null;
   },
 
-  updateCRFData: (id, formData, baselineData) => {
-    const baselineDiff = calculateBaselineDiff(formData, baselineData);
+  updateCRFData: async (id, formData, baselineData) => {
+    const originalCRFList = get().crfDataList;
     
-    set((state) => ({
-      crfDataList: state.crfDataList.map((c) =>
-        c.id === id ? { ...c, formData, baselineDiff } : c
-      ),
-    }));
+    try {
+      const response = await crfService.updateCRFData(id, { formData, baselineData });
+      if (response.success) {
+        set((state) => ({
+          crfDataList: state.crfDataList.map((c) =>
+            c.id === id ? response.data : c
+          ),
+          selectedCRF: state.selectedCRF?.id === id
+            ? response.data
+            : state.selectedCRF,
+        }));
+      }
+    } catch (error: any) {
+      set({
+        crfDataList: originalCRFList,
+        error: error.message || '更新CRF数据失败',
+      });
+    }
   },
 
-  addQuery: (crfDataId, fieldName, question) => {
-    const newQuery: DataQuery = {
-      id: `q${Date.now()}`,
-      crfDataId,
-      fieldName,
-      question,
-      status: 'open',
-      createdAt: new Date().toISOString(),
-      deadline: new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString(),
-    };
-
-    set((state) => ({
-      crfDataList: state.crfDataList.map((c) =>
-        c.id === crfDataId
-          ? { ...c, queries: [...c.queries, newQuery] }
-          : c
-      ),
-    }));
-
-    return newQuery;
+  submitCRFData: async (id) => {
+    try {
+      const response = await crfService.submitCRFData(id);
+      return response.success;
+    } catch (error: any) {
+      set({
+        error: error.message || '提交CRF数据失败',
+      });
+    }
+    return false;
   },
 
-  respondToQuery: (crfDataId, queryId, response) => {
-    set((state) => ({
-      crfDataList: state.crfDataList.map((c) =>
-        c.id === crfDataId
-          ? {
-              ...c,
-              queries: c.queries.map((q) =>
-                q.id === queryId
-                  ? {
-                      ...q,
-                      response,
-                      status: 'responded',
-                      respondedAt: new Date().toISOString(),
-                    }
-                  : q
-              ),
-            }
-          : c
-      ),
-    }));
+  verifyCRFData: async (id) => {
+    try {
+      const response = await crfService.verifyCRFData(id);
+      return response.success;
+    } catch (error: any) {
+      set({
+        error: error.message || '验证CRF数据失败',
+      });
+    }
+    return false;
   },
 
-  resolveQuery: (crfDataId, queryId) => {
-    set((state) => ({
-      crfDataList: state.crfDataList.map((c) =>
-        c.id === crfDataId
-          ? {
-              ...c,
-              queries: c.queries.map((q) =>
-                q.id === queryId ? { ...q, status: 'resolved' } : q
-              ),
-            }
-          : c
-      ),
-    }));
+  lockCRFData: async (id, reason) => {
+    try {
+      const response = await crfService.lockCRFData(id, reason);
+      if (response.success) {
+        set((state) => ({
+          crfDataList: state.crfDataList.map((c) =>
+            c.id === id
+              ? { ...c, isLocked: true, lockedAt: new Date().toISOString() }
+              : c
+          ),
+          selectedCRF: state.selectedCRF?.id === id
+            ? { ...state.selectedCRF, isLocked: true, lockedAt: new Date().toISOString() }
+            : state.selectedCRF,
+        }));
+        return true;
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '锁定CRF数据失败',
+      });
+    }
+    return false;
   },
 
-  lockCRFData: (id) => {
-    set((state) => ({
-      crfDataList: state.crfDataList.map((c) =>
-        c.id === id
-          ? { ...c, isLocked: true, lockedAt: new Date().toISOString() }
-          : c
-      ),
-    }));
+  unlockCRFData: async (id) => {
+    try {
+      const response = await crfService.unlockCRFData(id);
+      if (response.success) {
+        set((state) => ({
+          crfDataList: state.crfDataList.map((c) =>
+            c.id === id
+              ? { ...c, isLocked: false, lockedAt: undefined }
+              : c
+          ),
+          selectedCRF: state.selectedCRF?.id === id
+            ? { ...state.selectedCRF, isLocked: false, lockedAt: undefined }
+            : state.selectedCRF,
+        }));
+        return true;
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '解锁CRF数据失败',
+      });
+    }
+    return false;
   },
 
-  unlockCRFData: (id) => {
-    set((state) => ({
-      crfDataList: state.crfDataList.map((c) =>
-        c.id === id
-          ? { ...c, isLocked: false, lockedAt: undefined }
-          : c
-      ),
-    }));
+  fetchQueries: async (signal?: AbortSignal) => {
+    set({ loading: true, error: null });
+    try {
+      const response = await crfService.getQueries(signal);
+      if (response.success) {
+        set({ queries: response.data, loading: false });
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '获取Query列表失败',
+        loading: false,
+      });
+    }
+  },
+
+  createQuery: async (crfDataId, fieldName, question) => {
+    try {
+      const response = await crfService.createQuery({ crfDataId, fieldName, question });
+      if (response.success) {
+        set((state) => ({
+          queries: [...state.queries, response.data],
+        }));
+        return response.data;
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '创建Query失败',
+      });
+    }
+    return null;
+  },
+
+  respondToQuery: async (_crfDataId, queryId, response) => {
+    try {
+      const result = await crfService.respondToQuery(queryId, response);
+      if (result.success) {
+        set((state) => ({
+          queries: state.queries.map((q) =>
+            q.id === queryId
+              ? { ...q, response, status: 'responded' as const, respondedAt: new Date().toISOString() }
+              : q
+          ),
+        }));
+        return true;
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '回复Query失败',
+      });
+    }
+    return false;
+  },
+
+  resolveQuery: async (_crfDataId, queryId) => {
+    try {
+      const response = await crfService.resolveQuery(queryId);
+      if (response.success) {
+        set((state) => ({
+          queries: state.queries.map((q) =>
+            q.id === queryId ? { ...q, status: 'resolved' as const } : q
+          ),
+        }));
+        return true;
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '解决Query失败',
+      });
+    }
+    return false;
+  },
+
+  closeQuery: async (queryId) => {
+    try {
+      const response = await crfService.closeQuery(queryId);
+      if (response.success) {
+        set((state) => ({
+          queries: state.queries.map((q) =>
+            q.id === queryId ? { ...q, status: 'closed' as const } : q
+          ),
+        }));
+        return true;
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '关闭Query失败',
+      });
+    }
+    return false;
   },
 
   getPendingQueriesCount: () => {
-    return get().crfDataList.reduce((count, crf) => {
-      return count + crf.queries.filter(q => q.status === 'open').length;
-    }, 0);
+    return get().queries.filter(q => q.status === 'open').length;
   },
 
   getOverdueQueries: () => {
     const now = new Date();
     const overdue: DataQuery[] = [];
     
-    get().crfDataList.forEach(crf => {
-      crf.queries.forEach(q => {
-        if (q.status === 'open' && new Date(q.deadline) < now) {
-          overdue.push(q);
-        }
-      });
+    get().queries.forEach(q => {
+      if (q.status === 'open' && new Date(q.deadline) < now) {
+        overdue.push(q);
+      }
     });
     
     return overdue;
+  },
+
+  clearError: () => {
+    set({ error: null });
   },
 }));

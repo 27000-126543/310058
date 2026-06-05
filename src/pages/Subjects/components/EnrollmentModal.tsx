@@ -41,7 +41,7 @@ const EnrollmentModal: React.FC<EnrollmentModalProps> = ({
 
       setLoading(true);
       
-      const randomization = enrollSubject(subject.id, values.siteId);
+      const randomization = await enrollSubject(subject.id, values.siteId);
       
       message.success(
         <div>

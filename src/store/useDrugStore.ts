@@ -1,30 +1,36 @@
 import { create } from 'zustand';
 import type { DrugBatch, DrugDispense, RestockRequest } from '../types';
-import { mockDrugBatches, mockDrugDispenses, mockRestockRequests } from '../mock/data';
-import { checkDrugStock } from '../services/calculationService';
+import { drugService, StockCheckResult } from '../services/drug.service';
 
 interface DrugState {
   drugBatches: DrugBatch[];
   drugDispenses: DrugDispense[];
   restockRequests: RestockRequest[];
   loading: boolean;
-  fetchDrugBatches: () => void;
-  fetchDrugDispenses: () => void;
-  fetchRestockRequests: () => void;
+  error: string | null;
+  fetchDrugBatches: (signal?: AbortSignal) => Promise<void>;
+  fetchDrugDispenses: (signal?: AbortSignal) => Promise<void>;
+  fetchRestockRequests: (signal?: AbortSignal) => Promise<void>;
   getDrugBatchById: (id: string) => DrugBatch | undefined;
-  addDrugBatch: (batch: Omit<DrugBatch, 'id' | 'status'>) => DrugBatch;
-  updateDrugBatch: (id: string, updates: Partial<DrugBatch>) => void;
+  createDrugBatch: (batch: Omit<DrugBatch, 'id' | 'status'>) => Promise<DrugBatch | null>;
+  addDrugBatch: (batch: Omit<DrugBatch, 'id' | 'status'>) => Promise<DrugBatch | null>;
+  updateDrugBatch: (id: string, updates: Partial<DrugBatch>) => Promise<void>;
   dispenseDrug: (
     visitId: string,
     subjectId: string,
     drugBatchId: string,
     quantity: number,
-    dispensedBy: string
-  ) => { success: boolean; message: string; dispense?: DrugDispense };
-  checkStockAndExpiry: (drugBatchId: string, quantity: number) => { canDispense: boolean; message: string };
-  createRestockRequest: (drugBatchId: string, requestedQuantity: number, notes?: string) => RestockRequest;
+    dispensedBy: string,
+    notes?: string
+  ) => Promise<{ success: boolean; message: string; dispense?: DrugDispense }>;
+  checkStock: (drugBatchId: string, quantity: number) => Promise<StockCheckResult | null>;
+  checkStockAndExpiry: (drugBatchId: string, quantity: number) => Promise<{ canDispense: boolean; message: string }>;
+  createRestockRequest: (drugBatchId: string, requestedQuantity: number, notes?: string) => Promise<RestockRequest | null>;
   updateRestockRequest: (id: string, updates: Partial<RestockRequest>) => void;
+  approveRestockRequest: (id: string) => Promise<boolean>;
+  rejectRestockRequest: (id: string, reason: string) => Promise<boolean>;
   notifyPharmacy: (requestId: string) => void;
+  clearError: () => void;
 }
 
 export const useDrugStore = create<DrugState>((set, get) => ({
@@ -32,130 +38,232 @@ export const useDrugStore = create<DrugState>((set, get) => ({
   drugDispenses: [],
   restockRequests: [],
   loading: false,
+  error: null,
 
-  fetchDrugBatches: () => {
-    const batches = mockDrugBatches.map(batch => {
-      const result = checkDrugStock(batch);
-      return { ...batch, status: result.status };
-    });
-    set({ drugBatches: batches, loading: false });
+  fetchDrugBatches: async (signal?: AbortSignal) => {
+    set({ loading: true, error: null });
+    try {
+      const response = await drugService.getDrugBatches(signal);
+      if (response.success) {
+        set({ drugBatches: response.data, loading: false });
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '获取药物批次失败',
+        loading: false,
+      });
+    }
   },
 
-  fetchDrugDispenses: () => {
-    set({ drugDispenses: mockDrugDispenses, loading: false });
+  fetchDrugDispenses: async (signal?: AbortSignal) => {
+    set({ loading: true, error: null });
+    try {
+      const response = await drugService.getDrugDispenses(signal);
+      if (response.success) {
+        set({ drugDispenses: response.data, loading: false });
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '获取发药记录失败',
+        loading: false,
+      });
+    }
   },
 
-  fetchRestockRequests: () => {
-    set({ restockRequests: mockRestockRequests, loading: false });
+  fetchRestockRequests: async (signal?: AbortSignal) => {
+    set({ loading: true, error: null });
+    try {
+      const response = await drugService.getRestockRequests(signal);
+      if (response.success) {
+        set({ restockRequests: response.data, loading: false });
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '获取补货申请失败',
+        loading: false,
+      });
+    }
   },
 
   getDrugBatchById: (id) => {
     return get().drugBatches.find(b => b.id === id);
   },
 
-  addDrugBatch: (batchData) => {
-    const result = checkDrugStock(batchData as DrugBatch);
-    const newBatch: DrugBatch = {
-      ...batchData,
-      id: `db${Date.now()}`,
-      status: result.status,
-    };
-    set((state) => ({
-      drugBatches: [...state.drugBatches, newBatch],
-    }));
-    return newBatch;
-  },
-
-  updateDrugBatch: (id, updates) => {
-    set((state) => ({
-      drugBatches: state.drugBatches.map((b) => {
-        if (b.id === id) {
-          const updated = { ...b, ...updates };
-          const result = checkDrugStock(updated);
-          return { ...updated, status: result.status };
-        }
-        return b;
-      }),
-    }));
-  },
-
-  checkStockAndExpiry: (drugBatchId, quantity) => {
-    const batch = get().drugBatches.find(b => b.id === drugBatchId);
-    if (!batch) {
-      return { canDispense: false, message: '药物批次不存在' };
+  createDrugBatch: async (batchData) => {
+    set({ loading: true, error: null });
+    try {
+      const response = await drugService.createDrugBatch(batchData);
+      if (response.success) {
+        set((state) => ({
+          drugBatches: [...state.drugBatches, response.data],
+          loading: false,
+        }));
+        return response.data;
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '创建药物批次失败',
+        loading: false,
+      });
     }
+    return null;
+  },
 
-    const result = checkDrugStock(batch);
+  addDrugBatch: async (batchData) => {
+    return get().createDrugBatch(batchData);
+  },
+
+  updateDrugBatch: async (id, updates) => {
+    const originalBatches = get().drugBatches;
     
-    if (!result.canDispense) {
-      return { canDispense: false, message: result.message };
-    }
-
-    if (batch.quantity < quantity) {
-      return { canDispense: false, message: `库存不足，当前库存：${batch.quantity}，需要：${quantity}` };
-    }
-
-    return { canDispense: true, message: '可以发药' };
-  },
-
-  dispenseDrug: (visitId, subjectId, drugBatchId, quantity, dispensedBy) => {
-    const checkResult = get().checkStockAndExpiry(drugBatchId, quantity);
-    if (!checkResult.canDispense) {
-      return { success: false, message: checkResult.message };
-    }
-
-    const batch = get().drugBatches.find(b => b.id === drugBatchId);
-    if (!batch) {
-      return { success: false, message: '药物批次不存在' };
-    }
-
-    const newQuantity = batch.quantity - quantity;
-    const newDispense: DrugDispense = {
-      id: `dd${Date.now()}`,
-      visitId,
-      subjectId,
-      drugBatchId,
-      quantity,
-      dispensedAt: new Date().toISOString(),
-      dispensedBy,
-    };
-
-    const updatedBatch = { ...batch, quantity: newQuantity };
-    const stockCheck = checkDrugStock(updatedBatch);
-
     set((state) => ({
       drugBatches: state.drugBatches.map((b) =>
-        b.id === drugBatchId
-          ? { ...b, quantity: newQuantity, status: stockCheck.status }
-          : b
+        b.id === id ? { ...b, ...updates } : b
       ),
-      drugDispenses: [...state.drugDispenses, newDispense],
     }));
 
-    if (stockCheck.needsRestock) {
-      get().createRestockRequest(drugBatchId, batch.warningThreshold * 2, '库存低于预警值，系统自动申请补货');
+    try {
+      const response = await drugService.updateDrugBatch(id, updates);
+      if (response.success) {
+        set((state) => ({
+          drugBatches: state.drugBatches.map((b) =>
+            b.id === id ? response.data : b
+          ),
+        }));
+      }
+    } catch (error: any) {
+      set({
+        drugBatches: originalBatches,
+        error: error.message || '更新药物批次失败',
+      });
     }
-
-    return { success: true, message: '发药成功', dispense: newDispense };
   },
 
-  createRestockRequest: (drugBatchId, requestedQuantity, notes) => {
-    const newRequest: RestockRequest = {
-      id: `rr${Date.now()}`,
-      drugBatchId,
-      requestedQuantity,
-      status: 'pending',
-      requestedAt: new Date().toISOString(),
-      notes,
-    };
+  checkStock: async (drugBatchId, quantity) => {
+    try {
+      const response = await drugService.checkStock(drugBatchId, quantity);
+      if (response.success) {
+        return response.data;
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '检查库存失败',
+      });
+    }
+    return null;
+  },
 
-    set((state) => ({
-      restockRequests: [...state.restockRequests, newRequest],
-    }));
+  checkStockAndExpiry: async (drugBatchId, quantity) => {
+    const result = await get().checkStock(drugBatchId, quantity);
+    if (result) {
+      return { canDispense: result.canDispense, message: result.message };
+    }
+    return { canDispense: false, message: '检查库存失败' };
+  },
 
-    get().notifyPharmacy(newRequest.id);
+  dispenseDrug: async (visitId, subjectId, drugBatchId, quantity, dispensedBy, notes) => {
+    const checkResult = await get().checkStock(drugBatchId, quantity);
+    if (!checkResult || !checkResult.canDispense) {
+      return { success: false, message: checkResult?.message || '无法发药' };
+    }
 
-    return newRequest;
+    set({ loading: true, error: null });
+    try {
+      const response = await drugService.dispenseDrug({
+        visitId,
+        subjectId,
+        drugBatchId,
+        quantity,
+        dispensedBy,
+        notes,
+      });
+      if (response.success) {
+        const batch = get().drugBatches.find(b => b.id === drugBatchId);
+        const newQuantity = batch ? batch.quantity - quantity : 0;
+        
+        set((state) => ({
+          drugBatches: state.drugBatches.map((b) =>
+            b.id === drugBatchId
+              ? { ...b, quantity: newQuantity }
+              : b
+          ),
+          drugDispenses: [...state.drugDispenses, response.data],
+          loading: false,
+        }));
+
+        if (checkResult.needsRestock) {
+          await get().createRestockRequest(drugBatchId, (batch?.warningThreshold || 50) * 2, '库存低于预警值，系统自动申请补货');
+        }
+
+        return { success: true, message: '发药成功', dispense: response.data };
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '发药失败',
+        loading: false,
+      });
+    }
+    return { success: false, message: '发药失败' };
+  },
+
+  createRestockRequest: async (drugBatchId, requestedQuantity, notes) => {
+    try {
+      const response = await drugService.createRestockRequest({ drugBatchId, requestedQuantity, notes });
+      if (response.success) {
+        set((state) => ({
+          restockRequests: [...state.restockRequests, response.data],
+        }));
+        get().notifyPharmacy(response.data.id);
+        return response.data;
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '创建补货申请失败',
+      });
+    }
+    return null;
+  },
+
+  approveRestockRequest: async (id) => {
+    try {
+      const response = await drugService.approveRestockRequest(id);
+      if (response.success) {
+        set((state) => ({
+          restockRequests: state.restockRequests.map((r) =>
+            r.id === id
+              ? { ...r, status: 'approved' as const, approvedAt: new Date().toISOString() }
+              : r
+          ),
+        }));
+        return true;
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '批准补货申请失败',
+      });
+    }
+    return false;
+  },
+
+  rejectRestockRequest: async (id, reason) => {
+    try {
+      const response = await drugService.rejectRestockRequest(id, reason);
+      if (response.success) {
+        set((state) => ({
+          restockRequests: state.restockRequests.map((r) =>
+            r.id === id
+              ? { ...r, status: 'rejected' as const }
+              : r
+          ),
+        }));
+        return true;
+      }
+    } catch (error: any) {
+      set({
+        error: error.message || '拒绝补货申请失败',
+      });
+    }
+    return false;
   },
 
   updateRestockRequest: (id, updates) => {
@@ -178,5 +286,9 @@ export const useDrugStore = create<DrugState>((set, get) => ({
       const batch = get().drugBatches.find(b => b.id === request.drugBatchId);
       console.log(`通知药房：${batch?.drugName || '药物'} 需要补货 ${request.requestedQuantity} 单位`);
     }
+  },
+
+  clearError: () => {
+    set({ error: null });
   },
 }));
